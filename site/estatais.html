@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estatais federais: quanto cada empresa deu ou custou à União | Estevão Seccatto</title>
+<style>
+:root{--t:#1a1a1a;--t2:#5f5e5a;--t3:#888780;--b:#e3e1da;--bg:#ffffff;--card:#f6f5f1;--azul:#257de0;--verm:#d9443f}
+@media (prefers-color-scheme:dark){:root{--t:#efefef;--t2:#b4b2a9;--t3:#888780;--b:#333;--bg:#161616;--card:#222;--azul:#4a96ec;--verm:#eb6263}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px 16px 64px}h1{font-size:26px;font-weight:600;margin:0 0 4px}h2{font-size:19px;font-weight:600;margin:40px 0 8px}
+.sub{color:var(--t2);margin:0 0 20px}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi{background:var(--card);border-radius:10px;padding:14px 16px}.kpi .r{font-size:13px;color:var(--t2)}.kpi .v{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.leg{display:flex;gap:16px;font-size:13px;color:var(--t2);margin:4px 0 8px}.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.graf{position:relative}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;border-bottom:1px solid var(--b);text-align:right}th:first-child,td:first-child{text-align:left}th{font-weight:600;color:var(--t2)}
+select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--b);background:var(--bg);color:var(--t);max-width:100%}
+.nota{font-size:13px;color:var(--t3)}a{color:var(--azul)}
+</style>
+</head>
+<body>
+<main>
+<h1>Estatais federais: quanto cada empresa deu ou custou à União</h1>
+<p class="sub">Empresas de controle direto da União. Dividendos pagos ao Tesouro menos subvenções e aportes recebidos, em R$ bilhões correntes. <span id="atual"></span></p>
+
+<section class="kpis" aria-label="Números do último ano">
+<div class="kpi"><div class="r">Dividendos recebidos pela União, <span class="ano"></span></div><div class="v" id="k1"></div></div>
+<div class="kpi"><div class="r">Subvenções às estatais dependentes do Tesouro, <span class="ano"></span></div><div class="v" id="k2"></div></div>
+<div class="kpi"><div class="r">Aportes de capital do Tesouro, <span class="ano"></span></div><div class="v" id="k3"></div></div>
+<div class="kpi"><div class="r">Saldo para a União, <span class="ano"></span></div><div class="v" id="k4"></div></div>
+</section>
+
+<h2>Saldo da União com as estatais, por ano</h2>
+<div class="leg"><span><i style="background:var(--azul)"></i>A favor da União</span><span><i style="background:var(--verm)"></i>Contra a União</span></div>
+<div class="graf" style="height:280px"><canvas id="g1" role="img" aria-label="Saldo anual da União com as estatais de controle direto"></canvas></div>
+
+<h2>Saldo de cada empresa no período</h2>
+<p class="nota" id="periodo"></p>
+<div class="graf" id="g2box"><canvas id="g2" role="img" aria-label="Saldo de cada empresa no período, da maior para a menor"></canvas></div>
+
+<h2>Ficha da empresa</h2>
+<select id="emp" aria-label="Escolha a empresa"></select>
+<p class="nota" id="fichainfo"></p>
+<div style="overflow-x:auto"><table id="ficha"><thead><tr><th>Ano</th><th>Patrimônio líquido</th><th>Lucro ou prejuízo</th><th>Dividendos à União</th><th>Subvenção</th><th>Aporte</th><th>Saldo</th></tr></thead><tbody></tbody></table></div>
+
+<h2>Fontes e método</h2>
+<p class="nota" id="nota"></p>
+<ul class="nota" id="fontes"></ul>
+<p class="nota">Os dados são baixados das fontes oficiais todos os dias. A página só é atualizada se os números passarem nas checagens automáticas. Código e dados: <a href="https://github.com/secc-academy/dados-seccatto">github.com/secc-academy/dados-seccatto</a>.</p>
+</main>
+<script src="vendor/chart.umd.js"></script>
+<script>
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const brl=v=>(v<0?'-':'')+'R$ '+Math.abs(v).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' bi';
+const num=v=>v==null?'–':v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const cor=v=>v<0?css('--verm'):css('--azul');
+fetch('data/estatais.json').then(r=>r.json()).then(d=>{
+  const u=d.serie[d.serie.length-1];
+  document.querySelectorAll('.ano').forEach(e=>e.textContent=u.ano);
+  document.getElementById('atual').textContent='Última atualização: '+d.atualizado_em.split(' ')[0].split('-').reverse().join('/')+'.';
+  k1.textContent=brl(u.dividendos);k2.textContent=brl(u.subvencoes);k3.textContent=brl(u.aportes);k4.textContent=brl(u.saldo);
+  const eixo={grid:{color:css('--b')},ticks:{color:css('--t2')}};
+  new Chart(g1,{type:'bar',data:{labels:d.serie.map(s=>s.ano),datasets:[{data:d.serie.map(s=>s.saldo),backgroundColor:d.serie.map(s=>cor(s.saldo)),borderRadius:4,maxBarThickness:36}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>{const s=d.serie[c.dataIndex];return['Saldo: '+brl(s.saldo),'Dividendos: '+brl(s.dividendos),'Subvenções: '+brl(s.subvencoes),'Aportes: '+brl(s.aportes)]}}}},scales:{x:{...eixo,grid:{display:false}},y:eixo}}});
+  const es=d.empresas.filter(e=>Math.abs(e.saldo_periodo)>=0.05);
+  document.getElementById('periodo').textContent='Soma de '+d.ano_inicial+' a '+d.ano_final+'. Empresas com saldo abaixo de R$ 50 milhões, para mais ou para menos, ficam fora do gráfico e aparecem na ficha.';
+  g2box.style.height=(es.length*26+60)+'px';
+  new Chart(g2,{type:'bar',data:{labels:es.map(e=>e.nome.length>48?e.sigla:e.nome),datasets:[{data:es.map(e=>e.saldo_periodo),backgroundColor:es.map(e=>cor(e.saldo_periodo)),borderRadius:3,maxBarThickness:18}]},
+    options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{title:c=>es[c[0].dataIndex].nome+' ('+es[c[0].dataIndex].sigla+')',label:c=>{const e=es[c.dataIndex];return['Saldo: '+brl(e.saldo_periodo),'Dividendos: '+brl(e.dividendos_periodo),'Subvenções: '+brl(e.subvencoes_periodo),'Aportes: '+brl(e.aportes_periodo)]}}}},
+    scales:{x:eixo,y:{...eixo,grid:{display:false},ticks:{color:css('--t2'),autoSkip:false,font:{size:12}}}},onClick:(ev,el)=>{if(el.length){emp.value=es[el[0].index].sigla;ficha()}}}});
+  [...d.empresas].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')).forEach(e=>{const o=document.createElement('option');o.value=e.sigla;o.textContent=e.nome+' ('+e.sigla+')';emp.appendChild(o)});
+  emp.value=d.empresas[0].sigla;
+  window.ficha=()=>{const e=d.empresas.find(x=>x.sigla===emp.value);
+    fichainfo.textContent=(e.dependente?'Dependente do Tesouro':'Não dependente do Tesouro')+(e.situacao==='inativa'?', inativa':'')+'. Setor: '+e.setor+'. Valores em R$ bilhões.';
+    const tb=document.querySelector('#ficha tbody');tb.textContent='';
+    e.anos.forEach(a=>{const tr=document.createElement('tr');[a.ano,num(a.pl),num(a.lucro),num(a.dividendo)+(a.fonte_dividendo==='SEST'?'*':''),num(a.subvencao),num(a.aporte),num(a.saldo)].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)})};
+  emp.onchange=ficha;ficha();
+  nota.textContent=d.nota+' Dividendos marcados com * vêm dos balanços enviados à SEST.';
+  d.fontes.forEach(f=>{const li=document.createElement('li');const a=document.createElement('a');a.href=f.url;a.textContent=f.nome;li.appendChild(a);fontes.appendChild(li)});
+});
+</script>
+</body>
+</html>
