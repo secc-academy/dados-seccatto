@@ -20,7 +20,7 @@ select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--b);
 <body>
 <main>
 <h1>Estatais federais: quanto cada empresa deu ou custou à União</h1>
-<p class="sub">Empresas de controle direto da União. Dividendos pagos ao Tesouro menos subvenções e aportes recebidos, em R$ bilhões correntes. <span id="atual"></span></p>
+<p class="sub">Empresas de controle direto da União. Dividendos pagos ao Tesouro menos subvenções e aportes recebidos, em R$ bilhões de <span id="base"></span>, corrigidos pelo IPCA. <span id="atual"></span></p>
 
 <section class="kpis" aria-label="Números do último ano">
 <div class="kpi"><div class="r">Dividendos recebidos pela União, <span class="ano"></span></div><div class="v" id="k1"></div></div>
@@ -57,6 +57,7 @@ fetch('data/estatais.json').then(r=>r.json()).then(d=>{
   const u=d.serie[d.serie.length-1];
   document.querySelectorAll('.ano').forEach(e=>e.textContent=u.ano);
   document.getElementById('atual').textContent='Última atualização: '+d.atualizado_em.split(' ')[0].split('-').reverse().join('/')+'.';
+  document.getElementById('base').textContent=d.valores.base_texto;
   k1.textContent=brl(u.dividendos);k2.textContent=brl(u.subvencoes);k3.textContent=brl(u.aportes);k4.textContent=brl(u.saldo);
   const eixo={grid:{color:css('--b')},ticks:{color:css('--t2')}};
   new Chart(g1,{type:'bar',data:{labels:d.serie.map(s=>s.ano),datasets:[{data:d.serie.map(s=>s.saldo),backgroundColor:d.serie.map(s=>cor(s.saldo)),borderRadius:4,maxBarThickness:36}]},
@@ -70,7 +71,7 @@ fetch('data/estatais.json').then(r=>r.json()).then(d=>{
   [...d.empresas].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')).forEach(e=>{const o=document.createElement('option');o.value=e.sigla;o.textContent=e.nome+' ('+e.sigla+')';emp.appendChild(o)});
   emp.value=d.empresas[0].sigla;
   window.ficha=()=>{const e=d.empresas.find(x=>x.sigla===emp.value);
-    fichainfo.textContent=(e.dependente?'Dependente do Tesouro':'Não dependente do Tesouro')+(e.situacao==='inativa'?', inativa':'')+'. Setor: '+e.setor+'. Valores em R$ bilhões.';
+    fichainfo.textContent=(e.dependente?'Dependente do Tesouro':'Não dependente do Tesouro')+(e.situacao==='inativa'?', inativa':'')+'. Setor: '+e.setor+'. Valores em R$ bilhões de '+d.valores.base_texto+'.';
     const tb=document.querySelector('#ficha tbody');tb.textContent='';
     e.anos.forEach(a=>{const tr=document.createElement('tr');[a.ano,num(a.pl),num(a.lucro),num(a.dividendo)+(a.fonte_dividendo==='SEST'?'*':''),num(a.subvencao),num(a.aporte),num(a.saldo)].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)})};
   emp.onchange=ficha;ficha();
