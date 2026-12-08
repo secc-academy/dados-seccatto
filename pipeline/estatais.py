@@ -23,6 +23,12 @@ FONTES = {
     "sestpdg.zip": SEST + "sestpdg.zip",
 }
 RTN_PAGINA = "https://www.tesourotransparente.gov.br/publicacoes/boletim-resultado-do-tesouro-nacional-rtn/"
+# IPCA mensal (IBGE), série 433 do Sistema Gerenciador de Séries Temporais do Banco Central.
+IPCA_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=01/01/2010"
+IPCA_PAGINA = "https://www3.bcb.gov.br/sgspub/consultarvalores/telaCvsSelecionarSeries.paint?codigo=433"
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+FLUXOS = ["lucro", "dividendo", "dividendo_uniao", "subvencao", "aporte"]   # corrigidos pela média do IPCA do ano
+ESTOQUES = ["pl", "ativo"]                                                  # corrigidos pelo IPCA de dezembro
 
 # Código do Resultado do Tesouro Nacional (tabela 2.2) para as empresas que o Tesouro abre.
 RTN_EMPRESAS = {"Banco do Brasil": "BB", "BNB": "BNB", "BNDES": "BNDES", "Caixa Econ": "CAIXA",
@@ -85,7 +91,20 @@ def dividendos_tesouro(xlsx):
     return out
 
 
-def calcula(fontes, xlsx_rtn, url_rtn_usada):
+def fatores_ipca(conteudo_json):
+    """Fatores para levar valores de cada ano ao último mês do IPCA divulgado."""
+    s = pd.Series({pd.Period(f"{x['data'][6:10]}-{x['data'][3:5]}", "M"): float(x["valor"])
+                   for x in json.loads(conteudo_json)}).sort_index()
+    idx = (1 + s / 100).cumprod()
+    base = idx.index[-1]
+    media = idx.groupby(idx.index.year).mean()
+    meses = idx.groupby(idx.index.year).size()
+    dez = idx[idx.index.month == 12]
+    dez.index = dez.index.year
+    return {"base": base, "meses": meses, "media": idx.iloc[-1] / media, "dezembro": idx.iloc[-1] / dez}
+
+
+def calcula(fontes, xlsx_rtn, url_rtn_usada, json_ipca):
     ident = le_csv(fontes["sestidentificacao.zip"], "empresas-ativas.csv")
     inat = le_csv(fontes["sestidentificacao.zip"], "empresas-inativas.csv")
     cad = pd.concat([ident.assign(situacao="ativa"), inat.assign(situacao="inativa")])
@@ -126,17 +145,34 @@ def calcula(fontes, xlsx_rtn, url_rtn_usada):
     tot = div["total"].get(ano_fim)
     if tot is None or not 0 <= tot <= 500:
         erros.append(f"dividendos totais do Tesouro fora do esperado em {ano_fim}: {tot}")
+    # Valores reais: todos os números vão para reais do último mês do IPCA divulgado.
+    ip = fatores_ipca(json_ipca)
+    anos = sorted(int(a) for a in f.ano.unique())
+    hoje = pd.Period(datetime.date.today(), "M")
+    if (hoje - ip["base"]).n > 3:
+        erros.append(f"último IPCA disponível é de {ip['base']}, mais de três meses atrás")
+    for a in anos:
+        if ip["meses"].get(a, 0) < 12 or a not in ip["dezembro"].index:
+            erros.append(f"IPCA incompleto em {a}")
+        elif not 1.0 <= ip["media"][a] <= 3.0 or not 0.95 <= ip["dezembro"][a] <= 3.0:
+            erros.append(f"fator do IPCA fora do esperado em {a}: {ip['media'][a]:.3f}")
     if erros:
         raise SystemExit("Checagem falhou: " + "; ".join(erros))
+    f_media = f.ano.map(ip["media"])
+    f_dez = f.ano.map(ip["dezembro"])
+    for c in FLUXOS:
+        f[c] = f[c] * f_media
+    for c in ESTOQUES:
+        f[c] = f[c] * f_dez
+    f["saldo"] = f.dividendo - f.subvencao - f.aporte
+    base_texto = f"{MESES[ip['base'].month - 1]} de {ip['base'].year}"
 
-    anos = sorted(f.ano.unique())
+    # Totais por ano: soma das empresas de controle direto (o total do Tesouro inclui participações fora desse grupo).
     serie = []
     for a in anos:
         x = f[f.ano == a]
-        d_total = div["total"].get(a, float(x.dividendo.sum()))
-        serie.append({"ano": int(a), "dividendos": round(d_total, 2), "subvencoes": round(float(x.subvencao.sum()), 2),
-                      "aportes": round(float(x.aporte.sum()), 2),
-                      "saldo": round(d_total - float(x.subvencao.sum()) - float(x.aporte.sum()), 2)})
+        serie.append({"ano": int(a), "dividendos": round(float(x.dividendo.sum()), 2), "subvencoes": round(float(x.subvencao.sum()), 2),
+                      "aportes": round(float(x.aporte.sum()), 2), "saldo": round(float(x.saldo.sum()), 2)})
     empresas = []
     for (sig, nome), g in f.groupby(["sigla", "nome"]):
         g = g.sort_values("ano")
@@ -153,14 +189,20 @@ def calcula(fontes, xlsx_rtn, url_rtn_usada):
     return {
         "atualizado_em": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-3))).strftime("%Y-%m-%d %H:%M"),
         "ano_inicial": int(anos[0]), "ano_final": ano_fim, "serie": serie, "empresas": empresas,
-        "dividendos_por_empresa_tesouro": {k: v for k, v in div.items() if k != "total"},
+        "valores": {"tipo": "reais", "indice": "IPCA", "base": str(ip["base"]), "base_texto": base_texto,
+                    "fator_media_anual": {int(a): round(float(ip["media"][a]), 4) for a in anos},
+                    "fator_dezembro": {int(a): round(float(ip["dezembro"][a]), 4) for a in anos}},
+        "dividendos_por_empresa_tesouro_nominal": {k: v for k, v in div.items() if k != "total"},
         "fontes": [
             {"nome": "Secretaria de Coordenação e Governança das Empresas Estatais, dados abertos (balanços, Programa de Dispêndios Globais e cadastro)", "url": SEST + "dados-abertos"},
             {"nome": "Tesouro Nacional, Resultado do Tesouro Nacional, série histórica, tabela 2.2", "url": url_rtn_usada},
+            {"nome": "IBGE, Índice Nacional de Preços ao Consumidor Amplo (IPCA), série 433 do Sistema Gerenciador de Séries Temporais do Banco Central", "url": IPCA_PAGINA},
         ],
-        "nota": "Saldo = dividendos pagos à União menos subvenções e aportes recebidos do Tesouro, em R$ bilhões correntes. "
+        "nota": f"Saldo = dividendos pagos à União menos subvenções e aportes recebidos do Tesouro. Valores em R$ bilhões de {base_texto}, "
+                "corrigidos pelo IPCA (Índice Nacional de Preços ao Consumidor Amplo, do IBGE): dividendos, subvenções, aportes e lucro pela média do índice no ano; "
+                "patrimônio líquido pelo índice de dezembro. Os totais por ano somam as empresas de controle direto. "
                 "Os dividendos de Banco do Brasil, Banco do Nordeste, BNDES, Caixa, Correios, Eletrobras e Petrobras vêm do Tesouro; "
-                "os das demais vêm dos balanços enviados à SEST, que só os separam por acionista de 2020 em diante.",
+                "os das demais vêm dos balanços enviados à Secretaria de Coordenação e Governança das Empresas Estatais (SEST), que só os separam por acionista de 2020 em diante.",
     }
 
 
@@ -170,11 +212,13 @@ def main():
         fontes = {n: (pasta / n).read_bytes() for n in FONTES}
         rtn = next(pasta.glob("*serie_historica*.xlsx")).read_bytes()
         url = RTN_PAGINA
+        ipca = (pasta / "ipca_bcb_433.json").read_bytes()
     else:
         fontes = {n: baixa(u) for n, u in FONTES.items()}
         url = url_rtn()
         rtn = baixa(url)
-    dados = calcula(fontes, rtn, url)
+        ipca = baixa(IPCA_URL)
+    dados = calcula(fontes, rtn, url, ipca)
     SAIDA.parent.mkdir(parents=True, exist_ok=True)
     SAIDA.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"OK: {len(dados['empresas'])} empresas, {dados['ano_inicial']} a {dados['ano_final']}, gravado em {SAIDA}")
